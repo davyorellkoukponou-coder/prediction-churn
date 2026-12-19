@@ -18,26 +18,49 @@ st.set_page_config(page_title="Résiliations d'abonnés", page_icon="📉", layo
 
 CHEMIN_MODELE = DOSSIER / "modele_churn.joblib"
 CHEMIN_LISTE = DOSSIER / "clients_a_risque.csv"
+CHEMIN_DONNEES = DOSSIER / "abonnes_propre.csv"
 
 
-@st.cache_resource
-def charger_modele():
-    return joblib.load(CHEMIN_MODELE)
+def modele_utilisable(paquet):
+    """Vérifie que le modèle sauvegardé fonctionne dans cet environnement."""
+    try:
+        cols = paquet["colonnes"]
+        test = pd.DataFrame([dict.fromkeys(cols, 0)], columns=cols).astype(float)
+        paquet["modele"].predict_proba(test)
+        return True
+    except Exception:
+        return False
 
 
-@st.cache_data
-def charger_liste():
-    return pd.read_csv(CHEMIN_LISTE) if CHEMIN_LISTE.exists() else None
+@st.cache_resource(show_spinner="Chargement du modèle...")
+def charger_tout():
+    """Charge le modèle sauvegardé ; s'il est illisible (autre version de
+    scikit-learn), le réentraîne à partir des données nettoyées."""
+    paquet, liste = None, None
+    if CHEMIN_MODELE.exists():
+        try:
+            candidat = joblib.load(CHEMIN_MODELE)
+            if modele_utilisable(candidat):
+                paquet = candidat
+        except Exception:
+            paquet = None
+    if paquet is None and CHEMIN_DONNEES.exists():
+        from entrainer_modele import entrainer
+
+        paquet, liste = entrainer(DOSSIER)
+    if liste is None and CHEMIN_LISTE.exists():
+        liste = pd.read_csv(CHEMIN_LISTE)
+    return paquet, liste
 
 
-if not CHEMIN_MODELE.exists():
+paquet, liste_clients = charger_tout()
+if paquet is None:
     st.error(
-        "Le fichier modele_churn.joblib est introuvable. "
-        "Exécute d'abord « python entrainer_modele.py » dans ce dossier."
+        "Impossible de charger le modèle : ni modele_churn.joblib ni abonnes_propre.csv "
+        "n'ont été trouvés dans le dossier de l'application."
     )
     st.stop()
 
-paquet = charger_modele()
 modele = paquet["modele"]
 colonnes = paquet["colonnes"]
 departements = paquet["departements"]
@@ -253,7 +276,7 @@ with onglet_client:
 # ---------------------------------------------------------------- onglet 2
 
 with onglet_liste:
-    liste = charger_liste()
+    liste = liste_clients
     if liste is None:
         st.warning(
             "Le fichier clients_a_risque.csv est introuvable. "
